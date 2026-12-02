@@ -1,25 +1,111 @@
 {% extends 'base.html' %}
 
-{% block title %}Edit Post{% endblock %}
+{% block title %}Edit Post - {{ post.title }}{% endblock %}
+
+{% block header %}
+  <h1 class="mt-4"><i class="fas fa-file-alt me-2"></i>Edit Post: {{ post.title }}</h1>
+{% endblock %}
 
 {% block content %}
 <div class="container mt-4">
-    <h2>Edit Post</h2>
+    <div class="row justify-content-center">
+        <div class="col-md-8 col-lg-6">
+            {% if g.user.get('role', 'user') != 'admin' and post['author_id'] != g.user['id'] %}
+            <div class="alert alert-danger border-start border-danger mb-3">
+                <i class="fas fa-exclamation-triangle me-2"></i>
+                Only the author or administrators can edit posts. Please contact the system administrator if you're an admin but cannot edit.
+            </div>
+            {% endif %}
 
-    <form method="post">
-        <div class="mb-3">
-            <label for="title" class="form-label">Title</label>
-            <input name="title" id="title" class="form-control" value="{{ post.title }}" required>
+            <form method="post" action="{{ url_for('admin.edit_post', post_id=post['id']) }}" 
+                  class="card shadow-sm rounded p-4">
+                {% csrf_token %}
+
+                <h3 class="mb-0"><strong>{{ post.title }}</strong></h3>
+                
+                {% if g.user.get('role', 'user') == 'admin' or post['author_id'] == g.user['id'] %}
+                <label class="form-label mt-4"><i class="fas fa-title"></i>Title</label>
+                <input type="text" name="title" 
+                       class="form-control" 
+                       value="{{ post.title }}" 
+                       placeholder="Enter new title...">
+
+                <hr>
+
+                <label class="form-label"><i class="fas fa-file-alt"></i>Image URL (relative)</label>
+                <input type="text" name="body" 
+                       class="form-control" 
+                       value="{{ post.body }}" 
+                       placeholder="Enter relative path to image...">
+                <div class="form-text">Do not edit this unless necessary. It should be the relative path to the image.</div>
+
+                {% if g.user.get('role', 'user') == 'admin' %}
+                <hr>
+
+                <label class="form-label"><i class="fas fa-eye"></i>Post Status</label>
+                <select name="status" class="form-select">
+                    <option value="published" {% if post.status == 'published' %}selected{% endif %}>Published</option>
+                    <option value="pending" {% if post.status == 'pending' %}selected{% endif %}>Pending Review</option>
+                    <option value="hidden" {% if post.status == 'hidden' %}selected{% endif %}>Hidden/Flagged</option>
+                </select>
+
+                {% endif %}
+
+                {% if g.user.get('role', 'user') != 'admin' or post['author_id'] == g.user['id'] %}
+                <hr>
+                
+                <div class="d-flex justify-content-between">
+                    <a href="{{ url_for('blog.index') }}" 
+                       class="btn btn-secondary"><i class="fas fa-arrow-left me-1"></i>Cancel</a>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-save me-1"></i>Save Changes
+                    </button>
+                </div>
+
+                {% endif %}
+            </form>
+
+            {% if g.user.get('role', 'user') == 'admin' and post['author_id'] != g.user['id'] %}
+            <div class="alert alert-info border-start border-primary mt-3">
+                <i class="fas fa-info-circle me-2"></i>
+                Note: You can only edit posts created by yourself. Admins can modify any post's content or status.
+            </div>
+            {% endif %}
+
+            <!-- Quick Actions for Admins -->
+            {% if g.user.get('role', 'user') == 'admin' and post['author_id'] != g.user['id'] %}
+            <div class="card shadow-sm rounded mt-4">
+                <div class="card-header bg-secondary text-white d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0"><i class="fas fa-wrench me-2"></i>Admin Quick Actions</h5>
+                </div>
+                <div class="card-body p-4">
+                    <form method="post" action="{{ url_for('admin.edit_post', post_id=post['id']) }}" 
+                          class="row g-3">
+                        {% for action in [('approve', 'Approve as Published'), ('hide', 'Hide Content')] %}
+                        <div class="col-md-4">
+                            <form method="post" action="{{ url_for('blog.{{ action }}', id=post['id']) }}">
+                                {% if action == 'update_status' %}
+                                    <select name="status" class="form-select">
+                                        {% for status in ['published', 'pending', 'hidden'] %}
+                                            <option value="{{ status }}" 
+                                                    {% if post.status == status %}selected{% endif %}>
+                                                {{ status | capitalize }}
+                                            </option>
+                                        {% endfor %}
+                                    </select>
+                                {% else %}
+                                <button type="submit" class="btn btn-sm btn-{{ action|default('primary') }}">
+                                    <i class="fas fa-{{ 'check-circle' if action == 'approve' else 'eye-slash' }} me-1"></i>{{ action | capitalize }} Post
+                                </button>
+                                {% endif %}
+                            </form>
+                        </div>
+                        {% endfor %}
+                    </form>
+                </div>
+            </div>
+            {% endif %}
         </div>
-
-        <div class="mb-3">
-            <label for="body" class="form-label">Image URL (relative)</label>
-            <input name="body" id="body" class="form-control" value="{{ post.body }}" required>
-            <div class="form-text">Do not edit this unless necessary. It should be the relative path to the image.</div>
-        </div>
-
-        <button class="btn btn-success" type="submit">Update</button>
-        <a class="btn btn-secondary" href="{{ url_for('admin.dashboard') }}">Cancel</a>
-    </form>
+    </div>
 </div>
 {% endblock %}

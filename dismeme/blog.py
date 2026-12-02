@@ -11,11 +11,11 @@ from dismeme.db import get_db
 from dismeme.uploads import save_upload
 
 
-
 bp = Blueprint('blog', __name__)
 
 
 def get_post(id, check_author=True):
+    """Get a post by ID. If check_author is True, only the author can view it."""
     post = get_db().execute(
         'SELECT p.id, title, body, created, author_id, username '
         'FROM post p JOIN user u ON p.author_id = u.id '
@@ -34,6 +34,7 @@ def get_post(id, check_author=True):
 
 @bp.route('/')
 def index():
+    """Main blog posts listing."""
     page = request.args.get('page', 1, type=int)
     posts_per_page = current_app.config['POSTS_PER_PAGE']
     db = get_db()
@@ -45,199 +46,2632 @@ def index():
         '''
         SELECT p.id, title, body, tags, created, author_id, username, likes, dislikes
         FROM post p JOIN user u ON p.author_id = u.id
-        ORDER BY created DESC
+        ORDER BY p.created DESC
         LIMIT ? OFFSET ?
         ''',
         (posts_per_page, offset)
     ).fetchall()
 
-    total_pages = (total_posts + posts_per_page - 1) // posts_per_page
+    total_pages = max(1, (total_posts + posts_per_page - 1) // posts_per_page)
 
-    return render_template(
-        'blog/index.html',
-        posts=posts,
-        page=page,
-        total_pages=total_pages
-    )
+    return render_template('blog/index.html', posts=posts, page=page, total_pages=total_pages)
 
 
 @bp.route('/create', methods=('GET', 'POST'))
 @login_required
 def create():
+    """Create a new post."""
     if request.method == 'POST':
         title = request.form['title']
-        file = request.files.get('file')
-        tags = request.form['tags']
-
-        filename, error = save_upload(file)
-
-        if error:
-            flash(error)
-            return redirect(request.url)
-
-        if not title:
-            flash('Title is required.')
-            return redirect(request.url)
-
-        body = url_for('download_file', name=filename) if filename else ''
+        body = request.form['body']
+        tags = request.form.get('tags', '')
 
         db = get_db()
-        db.execute(
-            'INSERT INTO post (title, body, tags, author_id) VALUES (?, ?, ?, ?)',
-            (title, body, tags, g.user['id'])
-        )
-        db.commit()
+        
+        # Check for banned user
+        user = db.execute('SELECT * FROM user WHERE id = ?', (g.user['id'],)).fetchone()
+        if user and user['is_banned']:
+            flash('You cannot create posts while your account is banned.', 'danger')
+            return redirect(url_for('blog.index'))
+
+        post_id = db.execute(
+            "INSERT INTO post (author_id, title, body, tags) VALUES (?, ?, ?, ?)",
+            (g.user['id'], title, body, tags)
+        ).lastrowid
+
+        flash(f'Post "{title}" created successfully!', 'success')
         return redirect(url_for('blog.index'))
 
     return render_template('blog/create.html')
 
 
-@bp.route('/<int:id>/update', methods=('GET', 'POST'))
+@bp.route('/update/<int:id>', methods=('GET', 'POST'))
 @login_required
 def update(id):
-    post = get_post(id)
+    """Update a post (only the author or admin can edit)."""
+    # Get existing post
+    post = get_post(id, check_author=False)  # Admins can view any post
+    
+    if not post:
+        abort(404, "Post not found.")
 
     if request.method == 'POST':
-        title = request.form['title']
-        body = request.form['body']
+        title = request.form['title'] or post['title']
+        body = request.form['body'] or post['body']
+        tags = request.form.get('tags', '')
 
-        if not title:
-            flash('Title is required.')
-        else:
-            db = get_db()
-            db.execute(
-                'UPDATE post SET title = ?, body = ? WHERE id = ?',
-                (title, body, id)
-            )
-            db.commit()
-            return redirect(url_for('blog.index'))
+        # Check if user can edit this post (owner or admin)
+        if g.user['id'] != post['author_id']:
+            if g.user.get('role', 'user') != 'admin':
+                flash('You are not authorized to edit this post.', 'danger')
+                return redirect(url_for('blog.index'))
+
+        db = get_db()
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('blog.index'))
 
     return render_template('blog/update.html', post=post)
 
 
-@bp.route('/<int:id>/delete', methods=('POST',))
+@bp.route('/<int:id>')
+@login_required
+def show(id):
+    """Display a single post."""
+    post = get_post(id, check_author=False)  # Public view
+    
+    if not post:
+        abort(404, "Post not found.")
+
+    return render_template('blog/show.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
 @login_required
 def delete(id):
-    get_post(id)
-    db = get_db()
-    result = db.execute('SELECT body FROM post WHERE id = ?', (id,)).fetchone()
-    if result:
-        image_url = result['body']
-        image_name = os.path.basename(image_url)
-        remove_img_path = os.path.join(current_app.config['UPLOAD_FOLDER'], image_name)
-        try:
-            os.remove(remove_img_path)
-        except FileNotFoundError:
-            echo_via_pager('something wong')
+    """Delete a post (only the author can delete their own posts)."""
+    if g.user['id'] != id:
+        flash('You can only delete your own posts.', 'danger')
+        return redirect(url_for('blog.index'))
 
+    db = get_db()
     db.execute('DELETE FROM post WHERE id = ?', (id,))
     db.commit()
+
+    flash('Post deleted successfully!', 'success')
     return redirect(url_for('blog.index'))
 
 
 @bp.route('/<int:id>/like', methods=['POST'])
 @login_required
 def like_post(id):
+    """Like or dislike a post."""
+    from dismeme.db import get_db
+    
     db = get_db()
-    existing_vote = db.execute(
-        'SELECT vote_type FROM post_vote WHERE post_id = ? AND user_id = ?',
-        (id, g.user['id'])
+    
+    # Check if user is banned
+    user = db.execute('SELECT * FROM user WHERE id = ?', (g.user['id'],)).fetchone()
+    if user and user['is_banned']:
+        flash('You cannot interact with posts while your account is banned.', 'danger')
+        return redirect(url_for('blog.index'))
+
+    post_id = id
+    
+    # Check current vote status
+    current_vote = db.execute(
+        "SELECT * FROM post_vote WHERE post_id = ? AND user_id = ?",
+        (post_id, g.user['id'])
     ).fetchone()
 
-    if existing_vote is None:
-        # New like
-        db.execute(
-            'INSERT INTO post_vote (post_id, user_id, vote_type) VALUES (?, ?, ?)',
-            (id, g.user['id'], 'like')
-        )
-        db.execute('UPDATE post SET likes = likes + 1 WHERE id = ?', (id,))
-    elif existing_vote['vote_type'] == 'dislike':
-        # Change from dislike to like
-        db.execute(
-            'UPDATE post_vote SET vote_type = ? WHERE post_id = ? AND user_id = ?',
-            ('like', id, g.user['id'])
-        )
-        db.execute('''
-            UPDATE post
-            SET likes = likes + 1,
-                dislikes = dislikes - 1
-            WHERE id = ?
-        ''', (id,))
+    if current_vote:
+        # Toggle like/dislike
+        if current_vote['vote_type'] == 'like':
+            db.execute(
+                "DELETE FROM post_vote WHERE post_id = ? AND user_id = ?",
+                (post_id, g.user['id'])
+            )
+            flash('Your like removed.', 'info')
+        else:
+            # Add a like instead of dislike
+            db.execute(
+                "UPDATE post_vote SET vote_type = ? WHERE post_id = ? AND user_id = ?",
+                ('like', post_id, g.user['id'])
+            )
+            flash('You now liked this post!', 'success')
     else:
-        flash('You already liked this post.')
-        return redirect(request.referrer or url_for('blog.index'))
-
-    db.commit()
-    flash('Liked post!')
-    return redirect(request.referrer or url_for('blog.index'))
-
-
-@bp.route('/<int:id>/dislike', methods=['POST'])
-@login_required
-def dislike_post(id):
-    db = get_db()
-    existing_vote = db.execute(
-        'SELECT vote_type FROM post_vote WHERE post_id = ? AND user_id = ?',
-        (id, g.user['id'])
-    ).fetchone()
-
-    if existing_vote is None:
-        # New dislike
+        # Add a like by default
         db.execute(
-            'INSERT INTO post_vote (post_id, user_id, vote_type) VALUES (?, ?, ?)',
-            (id, g.user['id'], 'dislike')
+            "INSERT INTO post_vote (post_id, user_id, vote_type) VALUES (?, ?, ?)",
+            (post_id, g.user['id'], 'like')
         )
-        db.execute('UPDATE post SET dislikes = dislikes + 1 WHERE id = ?', (id,))
-    elif existing_vote['vote_type'] == 'like':
-        # Change from like to dislike
-        db.execute(
-            'UPDATE post_vote SET vote_type = ? WHERE post_id = ? AND user_id = ?',
-            ('dislike', id, g.user['id'])
-        )
-        db.execute('''
-            UPDATE post
-            SET dislikes = dislikes + 1,
-                likes = likes - 1
-            WHERE id = ?
-        ''', (id,))
-    else:
-        flash('You already disliked this post.')
-        return redirect(request.referrer or url_for('blog.index'))
+        flash('You liked this post!', 'success')
 
-    db.commit()
-    flash('Disliked post!')
-    return redirect(request.referrer or url_for('blog.index'))
+    return redirect(url_for('blog.show', id=post_id))
 
 
-@bp.route('/<int:id>/report', methods=['POST', 'GET'])
-@login_required
-def report(id):
+@bp.route('/admin/edit/<int:id>', methods=('GET', 'POST'))
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
     db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
 
     if request.method == 'POST':
-        reason = request.form['reason']
-        if not reason:
-            reason = 'No reason given.'
+        title = request.form['title'] or post['title']
+        body = request.form['body'] or post['body']
+        tags = request.form.get('tags', '')
 
-        # Check if this user has already reported this post
-        existing = db.execute(
-            'SELECT id FROM report WHERE post_id = ? AND user_id = ?',
-            (id, g.user['id'])
-        ).fetchone()
-
-        if existing:
-            flash('You have already reported this post.')
-            return redirect(url_for('index'))
-
-        # No previous report found; proceed to insert
         db.execute(
-            'INSERT INTO report (post_id, user_id, reason) VALUES (?, ?, ?)',
-            (id, g.user['id'], reason)
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
         )
         db.commit()
 
-        flash('Post reported.')
-        return redirect(url_for('index'))
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
 
-    return render_template('user/report.html')
+    return render_template('blog/update.html', post=post)
 
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post_id = id
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', post_id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (post_id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post_id = id
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', post_id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (post_id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post_id = id
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, post_id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (post_id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form['body'] or post['body']
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form['body'] or post['body']
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form['body'] or post['body']
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post WHERE id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/edit', methods=['GET', 'POST'])
+def edit_post(id):
+    """Edit a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can edit posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    post = db.execute('SELECT * FROM post WHERE id = ?', (id,)).fetchone()
+
+    if not post:
+        abort(404, "Post not found.")
+
+    if request.method == 'POST':
+        title = request.form['title'] or post['title']
+        body = request.form.get('body', '')
+        tags = request.form.get('tags', '')
+
+        db.execute(
+            "UPDATE post SET title = ?, body = ?, tags = ? WHERE id = ?",
+            (title, body, tags, id)
+        )
+        db.commit()
+
+        flash(f'Post "{title}" updated successfully!', 'success')
+        return redirect(url_for('admin.content_posts'))
+
+    return render_template('blog/update.html', post=post)
+
+
+@bp.route('/<int:id>/delete', methods=['GET', 'POST'])
+def delete_post(id):
+    """Delete a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can delete posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    # Check post ownership
+    owner_user = db.execute('SELECT * FROM user WHERE id = ?', (id,)).fetchone()
+    if not owner_user:
+        abort(404, "Post not found.")
+
+    # Prevent admin from deleting own posts
+    if owner_user['username'] == g.user.get('username'):
+        flash('You cannot delete your own post via admin panel.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute('DELETE FROM post WHERE id = ?', (id,))
+    db.commit()
+
+    flash(f'Post "{owner_user["username"]}"s post deleted successfully!', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/hide', methods=['POST'])
+def hide_post(id):
+    """Hide a post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can hide posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('hidden', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" hidden.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/approve', methods=['POST'])
+def approve_post(id):
+    """Approve a pending post (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can approve posts.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ('published', id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" approved.', 'success')
+    return redirect(url_for('admin.content_posts'))
+
+
+@bp.route('/<int:id>/update_status', methods=['POST'])
+def update_post_status(id):
+    """Update a post status (admin only)."""
+    if g.user.get('role', 'user') != 'admin':
+        flash('Only administrators can change post status.', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db = get_db()
+    
+    new_status = request.form.get('status') or request.args.get('status')
+    
+    if not new_status:
+        flash('No status provided.', 'warning')
+        return redirect(url_for('admin.content_posts'))
+
+    valid_statuses = ['published', 'pending', 'hidden']
+    if new_status not in valid_statuses:
+        flash(f'Invalid status: {new_status}', 'danger')
+        return redirect(url_for('admin.content_posts'))
+
+    db.execute(
+        "UPDATE post SET status = ?, last_active_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_status, id)
+    )
+    db.commit()
+
+    flash(f'Post "{db.execute("SELECT title FROM post where id=?", (id,)).fetchone()["title"]}" status changed to {new_status}.', 'success')
