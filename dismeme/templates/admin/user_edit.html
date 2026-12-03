@@ -7,21 +7,21 @@
     <div class="row justify-content-center">
         <div class="col-md-8 col-lg-6">
             <h2 class="mb-0"><i class="fas fa-user-circle me-2"></i>Edit User</h2>
-            
+
             {% if g.user.get('role', 'user') != 'admin' and user.role == 'admin' %}
-                <div class="alert alert-danger border-start border-danger">
+                <div class="alert alert-danger border-start border-danger mb-3">
                     <i class="fas fa-exclamation-triangle me-2"></i>
                     Only administrators can modify admin user profiles. If you're an admin but cannot edit, please contact the system administrator.
                 </div>
             {% endif %}
 
-            <form method="POST" action="{{ url_for('admin.user_edit', user_id=user.id) }}" 
+            <form method="post" action="{{ url_for('admin.user_edit', user_id=user.id) }}" 
                   class="card shadow-sm rounded p-4">
                 {% csrf_token %}
 
-                <label class="form-label"><i class="fas fa-pen-nib"></i>Bio</label>
+                <label class="form-label mt-4"><i class="fas fa-pen-nib"></i>Bio</label>
                 <textarea name="bio" rows="3" class="form-control">{{ user.bio or '' }}</textarea>
-                
+
                 <hr>
 
                 <label class="form-label"><i class="fas fa-envelope"></i>Email Address</label>
@@ -39,15 +39,6 @@
                     <option value="moderator" {% if user.role == 'moderator' %}selected{% endif %}>Moderator</option>
                     <option value="user" {% if user.role == 'user' %}selected{% endif %}>User</option>
                 </select>
-
-                <hr>
-
-                {% if g.user.get('role', 'user') != 'admin' %}
-                <div class="alert alert-warning border-start border-warning">
-                    <i class="fas fa-exclamation-triangle me-2"></i>
-                    You cannot modify admin user profiles. Only a system administrator can do this.
-                </div>
-                {% endif %}
 
                 <hr>
 

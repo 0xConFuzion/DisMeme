@@ -61,7 +61,6 @@
                         <th>Username</th>
                         <th>Email</th>
                         <th>Role</th>
-                        <th>Auth Provider</th>
                         <th>Status</th>
                         <th>Last Active</th>
                         <th>Actions</th>
@@ -79,7 +78,7 @@
                         </td>
                         <td>{{ user.username }}</td>
                         <td><a href="#" class="text-muted">{{ user.email if user.email else 'N/A' }}</a></td>
-                        
+
                         <td>
                             {% if user.role == 'admin' %}
                                 <span class="badge bg-success"><i class="fas fa-crown me-1"></i>{{ user.role.upper() }}</span>
@@ -89,8 +88,6 @@
                                 <span class="badge bg-secondary">{{ user.role.upper() }}</span>
                             {% endif %}
                         </td>
-
-                        <td><span class="badge bg-info">{{ user.auth_provider | upper }}</span></td>
 
                         <td>
                             {% if user.is_banned %}
@@ -111,6 +108,7 @@
                                             data-bs-target="#editUser{{ user.id }}" type="button">
                                         Edit
                                     </button>
+                                    {% if not user.is_banned %}
                                     <ul class="dropdown-menu dropdown-menu-end" id="editUser{{ user.id }}">
                                         {% if user.role != 'admin' %}
                                             <li><a href="#" class="dropdown-item text-danger" onclick="changeRole('{{ user.id }}', '{{ user.role | replace(' ', '_') }}'); event.preventDefault();">Downgrade Role</a></li>
@@ -119,10 +117,8 @@
                                             <li>
                                                 <form method="POST" action="{{ url_for('admin.user_action', user_id=user.id) }}" 
                                                     class="d-inline">
-                                                    {% if user.role == 'moderator' or user.role == 'user' %}
-                                                        <input type="hidden" name="action" value="ban" />
-                                                        <button type="submit" class="btn btn-sm btn-danger">Ban</button>
-                                                    {% endif %}
+                                                    <input type="hidden" name="action" value="ban" />
+                                                    <button type="submit" class="btn btn-sm btn-danger">Ban</button>
                                                 </form>
                                             </li>
                                         {% else %}
@@ -166,7 +162,7 @@
                     Click "View" to see a full profile, or use the dropdown to quickly edit user roles or ban/unban them.
                 </div>
             {% else %}
-                <p class="text-muted">No users found. Create your first user via the regular registration flow.</p>
+                <p class="text-muted">No users found. Create your first user via Discord login.</p>
             {% endif %}
         </div>
     </div>
@@ -189,7 +185,7 @@ function changeRole(userId, newRole) {
         fetch(`/admin/users/${userId}/action`, {
             method: 'POST',
             body: formData,
-            headers: {'X-CSRF-TOKEN': getCookie('csrf')}
+            headers: {'X-CSRF-TOKEN': '{{ csrf_token() }}'}
         }).then(response => {
             if (response.ok) {
                 window.location.reload();

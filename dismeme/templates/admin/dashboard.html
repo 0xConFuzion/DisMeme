@@ -4,148 +4,147 @@
 
 {% block content %}
 <div class="container mt-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h2 class="mb-0"><i class="fas fa-sliders me-2"></i>Admin Dashboard</h2>
-        <a href="{{ url_for('admin.users') }}" class="btn btn-outline-secondary">
-            <i class="fas fa-users me-1"></i>User Management
-        </a>
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <h2 class="mb-0"><i class="fas fa-sliders me-2"></i>Admin Dashboard</h2>
+    <a href="{{ url_for('admin.users') }}" class="btn btn-outline-secondary">
+      <i class="fas fa-users me-1"></i>User Management
+    </a>
+  </div>
+
+  <!-- KPI Metric Cards -->
+  <div class="row g-3 mb-4">
+    <div class="col-md-6 col-lg-3">
+      <div class="card h-100 shadow-sm border-primary rounded">
+        <div class="card-body text-center p-3">
+          <i class="fas fa-user fa-2x text-primary mb-2"></i>
+          <h5 class="mb-0">{{ total_users }}</h5>
+          <small class="text-muted">Total Users</small>
+        </div>
+      </div>
     </div>
 
-    <!-- KPI Metric Cards -->
-    <div class="row g-3 mb-4">
-        <div class="col-md-6 col-lg-3">
-            <div class="card h-100 shadow-sm border-primary rounded">
-                <div class="card-body text-center p-3">
-                    <i class="fas fa-user fa-2x text-primary mb-2"></i>
-                    <h5 class="mb-0">{{ total_users }}</h5>
-                    <small class="text-muted">Total Users</small>
-                </div>
-            </div>
+    <div class="col-md-6 col-lg-3">
+      <div class="card h-100 shadow-sm border-success rounded">
+        <div class="card-body text-center p-3">
+          <i class="fas fa-user-plus fa-2x text-success mb-2"></i>
+          <h5 class="mb-0">{{ new_7d }}</h5>
+          <small class="text-muted">New Users (7 days)</small>
         </div>
-
-        <div class="col-md-6 col-lg-3">
-            <div class="card h-100 shadow-sm border-success rounded">
-                <div class="card-body text-center p-3">
-                    <i class="fas fa-user-plus fa-2x text-success mb-2"></i>
-                    <h5 class="mb-0">{{ new_users_7d }}</h5>
-                    <small class="text-muted">New Users (7 days)</small>
-                </div>
-            </div>
-        </div>
-
-        <div class="col-md-6 col-lg-3">
-            <div class="card h-100 shadow-sm border-info rounded">
-                <div class="card-body text-center p-3">
-                    <i class="fas fa-user-circle fa-2x text-info mb-2"></i>
-                    <h5 class="mb-0">{{ active_users_24h }}</h5>
-                    <small class="text-muted">Active Users (24h)</small>
-                </div>
-            </div>
-        </div>
-
-        <div class="col-md-6 col-lg-3">
-            <div class="card h-100 shadow-sm border-success rounded">
-                <div class="card-body text-center p-3">
-                    <i class="fas fa-file-alt fa-2x text-success mb-2"></i>
-                    <h5 class="mb-0">{{ total_posts }}</h5>
-                    <small class="text-muted">Total Posts</small>
-                </div>
-            </div>
-        </div>
+      </div>
     </div>
 
-    <!-- Recent Activity Feed -->
-    <div class="card shadow-sm rounded mb-4">
-        <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
-            <h5 class="mb-0"><i class="fas fa-clock me-2"></i>Recent Activity</h5>
-            <span class="badge bg-primary">Live</span>
+    <div class="col-md-6 col-lg-3">
+      <div class="card h-100 shadow-sm border-info rounded">
+        <div class="card-body text-center p-3">
+          <i class="fas fa-user-circle fa-2x text-info mb-2"></i>
+          <h5 class="mb-0">{{ active_24h }}</h5>
+          <small class="text-muted">Active Users (24h)</small>
         </div>
-        <div class="card-body">
-            {% if recent_activity %}
-                <ul class="list-group list-group-flush">
-                    {% for event in recent_activity %}
-                        <li class="list-group-item d-flex justify-content-between align-items-center">
-                            <div>
-                                <strong>{{ event.action }}</strong>: {{ event.detail }}
-                            </div>
-                            <small class="text-muted">{{ event.timestamp.strftime('%Y-%m-%d %H:%M') if event.timestamp else 'Just now' }}</small>
-                        </li>
-                    {% endfor %}
-                </ul>
-            {% else %}
-                <p class="text-muted">No recent activity.</p>
-            {% endif %}
-        </div>
+      </div>
     </div>
 
-    <!-- Growth Chart -->
-    <div class="card shadow-sm rounded">
-        <div class="card-header bg-success text-white">
-            <h5 class="mb-0"><i class="fas fa-chart-line me-2"></i>Growth Trend (Last 30 Days)</h5>
+    <div class="col-md-6 col-lg-3">
+      <div class="card h-100 shadow-sm border-success rounded">
+        <div class="card-body text-center p-3">
+          <i class="fas fa-file-alt fa-2x text-success mb-2"></i>
+          <h5 class="mb-0">{{ total_posts }}</h5>
+          <small class="text-muted">Total Posts</small>
         </div>
-        <div class="card-body p-4">
-            <canvas id="growthChart" height="100px" width="100%" 
-                    style="max-height: 200px;"></canvas>
-            
-            <!-- Chart Data (hidden from view, used by JS) -->
-            {% for day in chart_data %}
-                <div class="d-none">
-                    <span id="chart-day-{{ loop.index }}">{{ day[0] }}</span>
-                    <span id="chart-signups-{{ loop.index }}">{{ day[1] }}</span>
-                    <span id="chart-posts-{{ loop.index }}">{{ day[2] }}</span>
-                </div>
-            {% endfor %}
-
-            <!-- Chart Data (hidden from view, used by JS) -->
-            <script>
-                const labels = [];
-                const signups = [];
-                const posts = [];
-                
-                // Extract data for the chart
-                {% for day in chart_data %}
-                    labels.push(new Date('{{ day[0] }}').toLocaleDateString());
-                    signups.push({{ day[1] }});
-                    posts.push({{ day[2] }});
-                {% endfor %}
-
-                // Simple gradient bar chart
-                const ctx = document.getElementById('growthChart').getContext('2d');
-                
-                // Create a simple gradient bar chart
-                const colors = [
-                    'rgba(139, 70, 215, 0.6)',  // Purple for signups
-                    'rgba(54, 211, 238, 0.6)'   // Cyan for posts
-                ];
-
-                const maxVal = Math.max(...signups, ...posts) || 1;
-                
-                ctx.fillStyle = colors[0];
-                ctx.beginPath();
-                ctx.moveTo(0, canvas.height);
-                signups.forEach((val, i) => {
-                    const x = (i / (labels.length - 1)) * canvas.width;
-                    const y = canvas.height - (val / maxVal) * (canvas.height - 20);
-                    if (i === 0 || val !== signups[i-1]) {
-                        ctx.lineTo(x, y);
-                    }
-                });
-                ctx.fill();
-
-                ctx.fillStyle = colors[1];
-                ctx.beginPath();
-                ctx.moveTo(0, canvas.height);
-                posts.forEach((val, i) => {
-                    const x = (i / (labels.length - 1)) * canvas.width;
-                    const y = canvas.height - (val / maxVal) * (canvas.height - 20);
-                    if (i === 0 || val !== posts[i-1]) {
-                        ctx.lineTo(x, y);
-                    }
-                });
-                ctx.fill();
-
-            </script>
-        </div>
+      </div>
     </div>
+  </div>
+
+  <!-- Recent Activity Feed -->
+  <div class="card shadow-sm rounded mb-4">
+    <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
+      <h5 class="mb-0"><i class="fas fa-clock me-2"></i>Recent Activity</h5>
+      <span class="badge bg-primary">Live</span>
+    </div>
+    <div class="card-body">
+      {% if recent_activity %}
+        <ul class="list-group list-group-flush">
+          {% for event in recent_activity %}
+            <li class="list-group-item d-flex justify-content-between align-items-center">
+              <div>
+                <strong>{{ event.action }}</strong>: {{ event.detail }}
+              </div>
+              <small class="text-muted">{{ event.timestamp.strftime('%Y-%m-%d %H:%M') if event.timestamp else 'Just now' }}</small>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="text-muted">No recent activity.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Growth Chart -->
+  <div class="card shadow-sm rounded">
+    <div class="card-header bg-success text-white">
+      <h5 class="mb-0"><i class="fas fa-chart-line me-2"></i>Growth Trend (Last 30 Days)</h5>
+    </div>
+    <div class="card-body p-4">
+      <canvas id="growthChart" height="100px" width="100%" style="max-height: 200px;"></canvas>
+
+      <!-- Chart Data (hidden from view, used by JS) -->
+      {% for day in chart_data %}
+        <div class="d-none">
+          <span id="chart-day-{{ loop.index }}">{{ day[0] }}</span>
+          <span id="chart-signups-{{ loop.index }}">{{ day[1] }}</span>
+          <span id="chart-posts-{{ loop.index }}">{{ day[2] }}</span>
+        </div>
+      {% endfor %}
+
+      <!-- Chart Data (hidden from view, used by JS) -->
+      <script>
+        const labels = [];
+        const signups = [];
+        const posts = [];
+        
+        // Extract data for the chart
+        {% for day in chart_data %}
+          labels.push(new Date('{{ day[0] }}').toLocaleDateString());
+          signups.push({{ day[1] }});
+          posts.push({{ day[2] }});
+        {% endfor %}
+
+        // Simple gradient bar chart
+        const ctx = document.getElementById('growthChart').getContext('2d');
+        
+        // Create a simple gradient bar chart
+        const colors = [
+          'rgba(139, 70, 215, 0.6)',  // Purple for signups
+          'rgba(54, 211, 238, 0.6)'   // Cyan for posts
+        ];
+
+        const maxVal = Math.max(...signups, ...posts) || 1;
+        
+        ctx.fillStyle = colors[0];
+        ctx.beginPath();
+        ctx.moveTo(0, canvas.height);
+        signups.forEach((val, i) => {
+          const x = (i / (labels.length - 1)) * canvas.width;
+          const y = canvas.height - (val / maxVal) * (canvas.height - 20);
+          if (i === 0 || val !== signups[i-1]) {
+            ctx.lineTo(x, y);
+          }
+        });
+        ctx.fill();
+
+        ctx.fillStyle = colors[1];
+        ctx.beginPath();
+        ctx.moveTo(0, canvas.height);
+        posts.forEach((val, i) => {
+          const x = (i / (labels.length - 1)) * canvas.width;
+          const y = canvas.height - (val / maxVal) * (canvas.height - 20);
+          if (i === 0 || val !== posts[i-1]) {
+            ctx.lineTo(x, y);
+          }
+        });
+        ctx.fill();
+
+      </script>
+    </div>
+  </div>
 </div>
 {% endblock %}

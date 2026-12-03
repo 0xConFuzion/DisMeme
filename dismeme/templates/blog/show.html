@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ post.get('title', 'Untitled Post') }} - DisMeme{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+  <div class="post-grid justify-content-center">
+    <article class="post border rounded p-3 flex-fill max-width-md mx-auto">
+      <!-- Header -->
+      <div>
+        <h2>{{ post.get('title', 'Untitled Post') }}</h2>
+        <div class="about text-muted small">
+          by
+          <a href="{{ url_for('blog.show', id=post['id']) }}">
+            {{ post['username'] }}
+          </a>
+          on {{ post['created_at'].strftime('%Y-%m-%d %H:%M') if post.get('created_at') else 'Just now' }}
+        </div>
+      </div>
+
+      <!-- Media -->
+      {% if post.get('media_url') %}
+      <p class="body mt-3">
+        <img src="{{ post['media_url'] }}" class="image img-fluid rounded" alt="{{ post.get('title', 'Meme') }}">
+      </p>
+      {% elif 'http' in post.get('body', '') %}
+      <p class="body mt-3">{{ post['body'] }}</p>
+      {% else %}
+      <p class="body mt-3">{{ post.get('body', '') }}</p>
+      {% endif %}
+
+      <!-- Tags -->
+      {% if post.get('tags') %}
+      <div class="mt-2">
+        {{ render_reaction_bar(post) }}
+      </div>
+      {% endif %}
+
+      <!-- Likes/Dislikes -->
+      <div class="d-flex justify-content-between align-items-center mt-3">
+        <!-- Dislike -->
+        <form action="{{ url_for('blog.dislike_post', id=post['id']) }}" method="post" class="m-0">
+          <button type="submit" class="btn btn-danger btn-sm">👎</button>
+        </form>
+
+        <!-- Net Score -->
+        {% set net_score = post.get('likes', 0) - post.get('dislikes', 0) %}
+        <div class="text-center fw-bold">
+          {% if net_score > 0 %}
+            <span class="text-success">+{{ net_score }}</span>
+          {% elif net_score < 0 %}
+            <span class="text-danger">{{ net_score }}</span>
+          {% else %}
+            <span class="text-muted">0</span>
+          {% endif %}
+        </div>
+
+        <!-- Like -->
+        <form action="{{ url_for('blog.like_post', id=post['id']) }}" method="post" class="m-0">
+          <button type="submit" class="btn btn-success btn-sm">👍</button>
+        </form>
+      </div>
+
+      <!-- Report -->
+      <a class="btn btn-outline-secondary btn-sm mt-2" href="{{ url_for('blog.report', id=post['id']) }}">!!</a>
+    </article>
+
+    <!-- Back to feed link -->
+    <a href="{{ url_for('blog.index') }}" class="btn btn-outline-primary">← Back to Feed</a>
+  </div>
+</div>
+
+{% endblock %}

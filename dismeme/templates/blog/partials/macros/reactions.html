@@ -1,0 +1,18 @@
+{% macro render_reaction_bar(post, user=None, counts=None) %}
+  {% if post.get('reactions') and (counts or {}) %}
+    <div class="reaction-bar mt-2">
+      {% for emoji in post.reactions %}
+        <span class="badge badge-reaction {{ 'active' if user and user['id'] == post.user_id else '' }}" 
+              data-post-id="{{ post.id }}" 
+              data-emoji="{{ emoji }}">
+          {{ emoji }} {{ counts[emoji] | default(1) }}
+        </span>
+      {% endfor %}
+      
+      <button class="btn btn-reaction btn-primary me-2" id="add-reaction-btn"
+              title="Add reaction">
+        +😊
+      </button>
+    </div>
+  {% endif %}
+{% endmacro %}
