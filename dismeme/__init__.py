@@ -1,6 +1,7 @@
 import os
 
 from flask import Flask, send_from_directory
+from flask_login import LoginManager
 
 UPLOAD_FOLDER = os.path.join(os.getcwd(), 'dismeme/static/uploads/')
 
@@ -30,6 +31,19 @@ def create_app(test_config=None):
     def download_file(name):
         return send_from_directory(app.config["UPLOAD_FOLDER"], name)
 
+    # Initialize Flask-Login
+    login_manager = LoginManager()
+    login_manager.init_app(app)
+    login_manager.login_view = 'auth.login'
+    
+    # User loader for Flask-Login
+    @login_manager.user_loader
+    def load_user(user_id):
+        from .db import get_db
+        db = get_db()
+        user = db.execute('SELECT * FROM user WHERE id = ?', (user_id,)).fetchone()
+        return user
+
     # Import and register models first
     from . import db
     from .models import register_models
@@ -51,5 +65,11 @@ def create_app(test_config=None):
 
     # Initialize database
     db.init_app(app)
+
+    # Add current user to all template contexts
+    @app.context_processor
+    def inject_user():
+        from flask_login import current_user
+        return dict(current_user=current_user)
 
     return app

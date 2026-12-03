@@ -1,4 +1,7 @@
+#!/usr/bin/env python3
+
 import functools
+import os
 from datetime import datetime, timedelta
 from flask import Blueprint, flash, g, redirect, render_template, request, session, url_for, abort as http_abort
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -9,6 +12,7 @@ DISCORD_CLIENT_SECRET = os.environ.get('DISCORD_CLIENT_SECRET', 'your_client_sec
 DISCORD_REDIRECT_URI = os.environ.get('DISCORD_REDIRECT_URI', 'http://localhost:5000/auth/discord/callback')
 
 from flask_login import login_required, current_user
+from flask import current_app
 
 from dismeme.db import get_db
 

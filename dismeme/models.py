@@ -743,13 +743,14 @@ def ensure_tables():
 # MODEL REGISTRATION (Removed Flask-SQLAlchemy - using raw sqlite3)
 # =============================================================================
 
-def register_models(app=None):
+def register_models(app=None, init_tables=True):
     """Register all tables with SQLite (no Flask-SQLAlchemy)."""
     if app is None:
         return
     
     # Create tables if they don't exist
-    init_tables()
+    if init_tables:
+        init_tables()
 
 
 def log_activity(event_type: str, detail: str = None):

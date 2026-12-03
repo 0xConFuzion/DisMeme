@@ -10,13 +10,13 @@
 </head>
 <body>
 <nav class="navbar navbar-expand-lg navbar-light bg-light px-3">
-  <a class="navbar-brand btn btn-outline-primary me-3" href="{{ url_for('index') }}">Home</a>
+  <a class="navbar-brand btn btn-outline-primary me-3" href="{{ url_for('blog.index') }}">Home</a>
   <div class="collapse navbar-collapse">
     <ul class="navbar-nav ms-auto d-flex flex-row gap-2">
-      {% if g.user %}
+      {% if current_user.is_authenticated %}
         <li class="nav-item">
-          <a class="btn btn-primary btn-sm" href="{{ url_for('profile.user_profile', username=g.user['username']) }}">
-            {{ g.user['username'] }}
+          <a class="btn btn-primary btn-sm" href="{{ url_for('profile.user_profile', username=current_user.username) }}">
+            {{ current_user.username }}
           </a>
         </li>
         <li class="nav-item">
@@ -27,10 +27,7 @@
         </li>
       {% else %}
         <li class="nav-item">
-          <a class="btn btn-primary btn-sm" href="{{ url_for('auth.register') }}">Register</a>
-        </li>
-        <li class="nav-item">
-          <a class="btn btn-success btn-sm" href="{{ url_for('auth.login') }}">Log In</a>
+          <a class="btn btn-outline-primary btn-sm" href="{{ url_for('auth.login_discord') }}">Login with Discord</a>
         </li>
       {% endif %}
     </ul>

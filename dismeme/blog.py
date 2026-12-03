@@ -8,6 +8,7 @@ import os
 from datetime import datetime, timedelta
 from functools import wraps
 from flask import Blueprint, flash, g, redirect, render_template, request, url_for, jsonify, current_app, abort as http_abort
+from flask_login import login_required
 from werkzeug.exceptions import Forbidden
 
 from dismeme.db import get_db
@@ -39,12 +40,13 @@ def get_post(id, check_author=True):
     """Get a post by ID. If check_author is True, only the author can view it."""
     db = get_db()
     
-    if not g.user and check_author:
+    from flask_login import current_user
+    if not current_user.is_authenticated and check_author:
         flash('Please log in to view posts.', 'warning')
         return redirect(url_for('blog.index'))
     
     post_row = db.execute(
-        'SELECT p.id, title, body, tags, created_at, status, slug, media_filename, author_id FROM post p JOIN user u ON p.author_id = u.id WHERE p.id = ?',
+        'SELECT p.id, title, body, tags, created, status, slug, author_id FROM post p JOIN user u ON p.author_id = u.id WHERE p.id = ?',
         (id,)
     ).fetchone()
 
@@ -66,10 +68,10 @@ def index():
 
     # Use eager loading to prevent N+1 queries
     query = '''
-        SELECT p.id, title, body, tags, created_at, author_id, username, slug, media_filename
+        SELECT p.id, title, body, tags, created, author_id, username, slug
         FROM post p JOIN user u ON p.author_id = u.id
         WHERE p.status = 'published'
-        ORDER BY p.created_at DESC
+        ORDER BY p.created DESC
         LIMIT ? OFFSET ?
     '''
     
@@ -79,11 +81,14 @@ def index():
 
     total_pages = max(1, (total_posts + posts_per_page - 1) // posts_per_page)
 
+    # Get current user from Flask-Login's current_user
+    from flask_login import current_user
     return render_template('blog/index.html', 
                            posts=posts_list, 
                            page=page, 
                            total_posts=total_posts,
-                           current_user=g.user if g.user else None)
+                           current_user=current_user if current_user.is_authenticated else None,
+                           posts_per_page=posts_per_page)
 
 
 @bp.route('/post/<int:id>/edit', methods=('GET', 'POST'))
@@ -93,7 +98,9 @@ def edit_post_owner(id):
     db = get_db()
     
     # Check if user is banned
-    user_row = db.execute('SELECT * FROM user WHERE id = ?', (g.user['id'],)).fetchone()
+    from flask_login import current_user
+    user_row = db.execute('SELECT * FROM user WHERE id = ?', (current_user.id,)).fetchone()
+    
     if user_row and row_get(user_row, 'is_banned', False):
         flash('You cannot edit posts while your account is banned.', 'danger')
         return redirect(url_for('blog.index'))
@@ -158,7 +165,7 @@ def show(id):
         return redirect(url_for('blog.index'))
 
     post_row = db.execute(
-        'SELECT p.id, title, body, tags, created_at, status, slug, media_filename, author_id FROM post p JOIN user u ON p.author_id = u.id WHERE p.id = ? AND (p.status = "published" OR g.user["role"] = "admin")',
+        'SELECT p.id, title, body, tags, created, status, slug, author_id FROM post p JOIN user u ON p.author_id = u.id WHERE p.id = ? AND (p.status = "published" OR g.user["role"] = "admin")',
         (id,)
     ).fetchone()
 
@@ -528,10 +535,10 @@ def admin_comments():
         conditions.append('c.status = ?')
         params.append(status_filter)
     
-    query = '''SELECT c.id, c.content, c.created_at, u.username as author_name, 
+    query = '''SELECT c.id, c.content, c.created, u.username as author_name, 
                      p.title as post_title FROM comment c JOIN user u ON c.user_id = u.id 
                   JOIN post p ON c.post_id = p.id WHERE c.status = ? AND u.is_banned = 0
-                  ORDER BY c.created_at DESC'''
+                  ORDER BY c.created DESC'''
     params.append(status_filter if status_filter else 'published')
     
     offset = (page - 1) * per_page
@@ -623,7 +630,7 @@ def delete_comment_admin(comment_id):
 # =============================================================================
 
 @bp.route('/admin/webhooks/config', methods=['GET'])
-@admin.auth_required
+@login_required
 def webhook_config():
     """Admin view to configure Discord webhook URL."""
     from dismeme.config import get_config, DISCORD_WEBHOOK_URL
@@ -633,7 +640,7 @@ def webhook_config():
 
 
 @bp.route('/admin/webhooks/config/update', methods=['POST'])
-@admin.auth_required
+@login_required
 def update_webhook():
     """Admin-only endpoint to update Discord webhook URL."""
     from dismeme.config import set_config
@@ -886,11 +893,11 @@ def get_posts_by_tag(slug):
     tag_id = tag_row['id']
     
     # This is a simplified approach - in practice you'd use proper tag parsing
-    query = '''SELECT p.id, p.title, p.body, p.tags, p.created_at, 
+    query = '''SELECT p.id, p.title, p.body, p.tags, p.created, 
                      p.status, p.slug, u.username as author_name, u.avatar_url
                FROM post p JOIN user u ON p.author_id = u.id
                WHERE p.tags LIKE ? AND p.status = 'published'
-               ORDER BY p.created_at DESC'''
+               ORDER BY p.created DESC'''
     
     offset = (page or 1 - 1) * (per_page or 9)
     limit = per_page or 9
@@ -937,9 +944,9 @@ def get_recent_activity(limit=15):
                     WHEN event_type = 'user_banned' THEN 'User Banned'
                     ELSE 'System'
                 END AS detail,
-                created_at
+                created
             FROM activity_log
-            ORDER BY created_at DESC 
+            ORDER BY created DESC 
             LIMIT ?'''
     
     events = db.execute(query, (limit,)).fetchall()
@@ -955,11 +962,11 @@ def get_daily_growth_data(days=30):
     cutoff_date = datetime.now() - timedelta(days=days)
     
     query = '''SELECT 
-                date(created_at) AS day,
+                date(created) AS day,
                 COUNT(CASE WHEN event_type = 'user_signup' THEN 1 END) AS signups,
                 COUNT(CASE WHEN event_type = 'post_created' THEN 1 END) AS posts
             FROM activity_log
-            WHERE created_at >= ? AND event_type IN ('user_signup', 'post_created')
+            WHERE created >= ? AND event_type IN ('user_signup', 'post_created')
             GROUP BY day
             ORDER BY day'''
     

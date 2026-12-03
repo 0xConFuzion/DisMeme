@@ -7,7 +7,7 @@ DROP TABLE IF EXISTS reaction;
 CREATE TABLE user (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT UNIQUE NOT NULL,
-  password TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
   is_admin INTEGER DEFAULT 0,
   bio TEXT,
   profile_pic TEXT,
