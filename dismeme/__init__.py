@@ -34,18 +34,22 @@ def create_app(test_config=None):
     from . import db
     from .models import register_models
     
-    register_models(app)
+    # Register models but defer table creation to app context
+    register_models(app, init_tables=False)
 
     from . import auth
     app.register_blueprint(auth.bp)
 
     from . import blog
-    app.add_url_rule('/', endpoint='index')
+    app.register_blueprint(blog.bp)
 
     from . import admin
     app.register_blueprint(admin.bp)
 
     from . import profile
     app.register_blueprint(profile.bp)
+
+    # Initialize database
+    db.init_app(app)
 
     return app

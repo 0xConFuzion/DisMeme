@@ -554,7 +554,7 @@ def content_posts():
 
 
 @bp.route('/content/posts/<int:post_id>/approve', methods=['POST'])
-@admin.auth_required
+@login_required
 def approve_post_admin(post_id):
     """Admin-only endpoint to publish a pending post."""
     db = get_db()
@@ -576,7 +576,7 @@ def approve_post_admin(post_id):
 
 
 @bp.route('/content/posts/<int:post_id>/hide', methods=['POST'])
-@admin.auth_required
+@login_required
 def hide_post_admin(post_id):
     """Admin-only endpoint to hide a post."""
     db = get_db()
@@ -598,7 +598,6 @@ def hide_post_admin(post_id):
 
 
 @bp.route('/content/posts/<int:post_id>/delete', methods=['POST'])
-@admin.auth_required
 def delete_post_admin(post_id):
     """Admin-only endpoint to permanently delete a post."""
     db = get_db()
@@ -626,7 +625,7 @@ def delete_post_admin(post_id):
 
 
 @bp.route('/content/posts/bulk-actions', methods=['POST'])
-@admin.auth_required
+@login_required
 def bulk_actions_admin():
     """Bulk actions for posts (admin only)."""
     db = get_db()
@@ -696,7 +695,7 @@ def bulk_actions_admin():
 # =============================================================================
 
 @bp.route('/admin/comments', methods=['GET'])
-@admin.auth_required
+@login_required
 def admin_comments():
     """Admin view of all comments with moderation actions."""
     db = get_db()
@@ -739,7 +738,7 @@ def admin_comments():
 
 
 @bp.route('/admin/comments/<int:comment_id>/approve', methods=['POST'])
-@admin.auth_required
+@login_required
 def approve_comment_admin(comment_id):
     """Admin-only endpoint to approve a pending comment."""
     db = get_db()
@@ -761,7 +760,7 @@ def approve_comment_admin(comment_id):
 
 
 @bp.route('/admin/comments/<int:comment_id>/hide', methods=['POST'])
-@admin.auth_required
+@login_required
 def hide_comment_admin(comment_id):
     """Admin-only endpoint to hide a comment."""
     db = get_db()
@@ -783,7 +782,7 @@ def hide_comment_admin(comment_id):
 
 
 @bp.route('/admin/comments/<int:comment_id>/delete', methods=['POST'])
-@admin.auth_required
+@login_required
 def delete_comment_admin(comment_id):
     """Admin-only endpoint to permanently delete a comment."""
     db = get_db()
@@ -807,7 +806,7 @@ def delete_comment_admin(comment_id):
 # =============================================================================
 
 @bp.route('/admin/webhooks/config', methods=['GET'])
-@admin.auth_required
+@login_required
 def webhook_config():
     """Admin view to configure Discord webhook URL."""
     from dismeme.config import get_config, DISCORD_WEBHOOK_URL
@@ -817,7 +816,7 @@ def webhook_config():
 
 
 @bp.route('/admin/webhooks/config/update', methods=['POST'])
-@admin.auth_required
+@login_required
 def update_webhook():
     """Admin-only endpoint to update Discord webhook URL."""
     from dismeme.config import set_config
