@@ -1,3 +1,4 @@
+/* Main application styles */
 html {
   font-family: sans-serif;
   background: #eee;
@@ -7,20 +8,20 @@ html {
 body {
   background: white;
   margin: 0 auto;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
 }
-
-
 
 .action.btn {
   padding: 0.5rem 1rem; /* increase vertical and horizontal padding */
 }
+
 nav ul li a.action.btn {
   margin: 0 0.2rem;
 
 }
 
 h1, h2, h3, h4, h5, h6 {
-  font-family: serif;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
   color: #377ba8;
   margin: 1rem 0;
 }
@@ -36,20 +37,25 @@ hr {
 }
 
 nav {
-  background: lightgray;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   display: flex;
   align-items: center;
-  padding: 0 0.5rem;
-
+  padding: 0 1rem;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+  border-radius: 8px;
+  margin-bottom: 2rem;
 }
 
 nav h1 {
   flex: auto;
   margin: 0;
+  color: white;
 }
 
 nav h1 a {
   padding: 0.25rem 0.5rem;
+  color: white;
+  text-decoration: none;
 }
 
 nav ul {
@@ -62,6 +68,14 @@ nav ul {
 nav ul li a, nav ul li span, header .action {
   display: block;
   padding: 0.5rem;
+  color: white;
+  text-decoration: none;
+  border-radius: 4px;
+  transition: background-color 0.2s;
+}
+
+nav ul li a:hover, nav ul li span:hover {
+  background-color: rgba(255,255,255,0.2);
 }
 
 .content {
@@ -86,6 +100,7 @@ nav ul li a, nav ul li span, header .action {
   padding: 1em;
   background: #cae6f6;
   border: 1px solid #377ba8;
+  border-radius: 5px;
 }
 
 .post-grid {
@@ -94,13 +109,26 @@ nav ul li a, nav ul li span, header .action {
 }
 
 .post {
-  height: 100%;
+  transition: transform 0.2s, box-shadow 0.2s;
+  min-height: 350px;
+  display: flex;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+  margin-bottom: 1.5rem;
+}
+
+.post:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 8px 25px rgba(0,0,0,0.15);
 }
 
 .post > header {
-  display: flex;
-  align-items: flex-end;
-  font-size: 0.85em;
+  padding: 1.5rem;
+  border-bottom: 1px solid #eee;
+  background: linear-gradient(to right, #f8f9fa, #e9ecef);
 }
 
 .post > header > div:first-of-type {
@@ -108,28 +136,59 @@ nav ul li a, nav ul li span, header .action {
 }
 
 .post > header h2 {
-  font-size: 1.5em;
-  margin-bottom: 0;
+  font-size: 1.4rem;
+  margin-bottom: 10px;
+  color: #333;
 }
 
 .post .about {
-  color: slategray;
-  font-style: italic;
+  color: #6c757d;
+  font-style: normal;
+  font-weight: 500;
+  margin-bottom: 15px;
 }
 
 .post .body {
-  white-space: pre-line;
+  flex-grow: 1;
+  padding: 1.5rem;
+  overflow: hidden;
+}
+
+.post .body p {
+  line-height: 1.6;
+  color: #495057;
 }
 
 .image {
   width: 100%;
   height: auto;
   display: block;
-  border-radius: 5px;
+  border-radius: 8px;
+  margin: 1rem 0;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
 }
 
 .pagination {
-  margin-top: 2rem;
+  margin-top: 30px;
+  text-align: center;
+}
+
+.pagination a {
+  margin: 0 5px;
+  padding: 8px 16px;
+  border-radius: 20px;
+  text-decoration: none;
+  background: white;
+  color: #667eea;
+  font-weight: bold;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  transition: all 0.2s;
+}
+
+.pagination a:hover {
+  background: #667eea;
+  color: white;
+  transform: translateY(-2px);
 }
 
 .content:last-child {
@@ -144,10 +203,15 @@ nav ul li a, nav ul li span, header .action {
 .content label {
   font-weight: bold;
   margin-bottom: 0.5em;
+  color: #495057;
 }
 
 .content input, .content textarea {
   margin-bottom: 1em;
+  padding: 0.5rem;
+  border: 1px solid #ced4da;
+  border-radius: 4px;
+  font-size: 1rem;
 }
 
 .content textarea {
@@ -162,4 +226,91 @@ input.danger {
 input[type=submit] {
   align-self: start;
   min-width: 10em;
+  padding: 0.75rem 1.5rem;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  border: none;
+  border-radius: 25px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: transform 0.2s;
+}
+
+input[type=submit]:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+}
+
+/* Page header styling */
+.page-header {
+  text-align: center;
+  margin-bottom: 2rem;
+  padding: 2rem;
+  background: linear-gradient(135deg, rgba(102, 126, 234, 0.1), rgba(118, 75, 162, 0.1));
+  border-radius: 15px;
+  backdrop-filter: blur(10px);
+  color: #333;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+}
+
+.page-header h1 {
+  font-size: 2.5rem;
+  margin-bottom: 0.5rem;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.page-header p {
+  font-size: 1.2rem;
+  opacity: 0.9;
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+/* Tag styling */
+.tag-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.tag-pill {
+  background: linear-gradient(45deg, #667eea, #764ba2);
+  color: white;
+  padding: 0.3rem 0.8rem;
+  border-radius: 20px;
+  font-size: 0.8rem;
+  font-weight: bold;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+}
+
+/* Reaction bar styling */
+.reaction-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.reaction-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 1.2rem;
+  padding: 0.3rem;
+  border-radius: 50%;
+  transition: all 0.2s;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.reaction-btn:hover {
+  transform: scale(1.2);
+  background: rgba(0,0,0,0.05);
 }

@@ -4,6 +4,12 @@
 
 {% block content %}
 <div class="container mt-4">
+  <!-- Page Header -->
+  <div class="page-header">
+    <h1>DisMeme Community</h1>
+    <p>Share, discover, and enjoy the best memes from our community</p>
+  </div>
+
   <div class="post-grid">
     <div class="row justify-content-center">
       {% for post in posts %}
@@ -17,18 +23,18 @@
                 <a href="{{ url_for('blog.show', id=post['id']) }}">
                   {{ post['username'] }}
                 </a>
-                on {{ post['created_at'].strftime('%Y-%m-%d') }}
+                on {{ post['created'].strftime('%Y-%m-%d') }}
               </div>
             </div>
-            {% if user and user['id'] == post['author_id'] %}
+            {% if current_user and current_user.is_authenticated and current_user.id == post['author_id'] %}
             <a class="action btn btn-sm btn-outline-primary mt-2"
               href="{{ url_for('blog.update', id=post['id']) }}">Edit</a>
             {% endif %}
           </header>
 
           <p class="body mt-3">
-            {% if post['media_url'] %}
-            <img src="{{ post['media_url'] }}" class="image img-fluid rounded"/>
+            {% if post.get('media_filename') %}
+              <img src="{{ url_for('download_file', name=post['media_filename']) }}" class="image img-fluid rounded"/>
             {% elif 'http' in post['body'] %}
             {{ post['body'] }}
             {% else %}
@@ -47,7 +53,7 @@
           <div class="d-flex justify-content-between align-items-center mt-2">
             <!-- Dislike -->
             <form action="{{ url_for('blog.dislike_post', id=post['id']) }}" method="post" class="m-0">
-              <button type="submit" class="btn btn-danger btn-sm">👎</button>
+              <button type="submit" class="reaction-btn btn btn-outline-danger">👎</button>
             </form>
             <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('blog.report', id=post['id']) }}">!!</a>
 
@@ -65,7 +71,7 @@
 
             <!-- Like -->
             <form action="{{ url_for('blog.like_post', id=post['id']) }}" method="post" class="m-0">
-              <button type="submit" class="btn btn-success btn-sm">👍</button>
+              <button type="submit" class="reaction-btn btn btn-outline-success">👍</button>
             </form>
           </div>
         </article>
