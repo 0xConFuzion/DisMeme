@@ -105,3 +105,6 @@ Thumbs.db
 dismeme.db
 *.sqlite
 *.sqlite3
+
+# Test files (should be in tests/ directory)
+test_*.py
