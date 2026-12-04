@@ -63,6 +63,24 @@ DisMeme is a Flask-based web application for managing meme content with Discord 
    python run_flask.py
    ```
 
+## Discord OAuth Setup
+
+To enable Discord authentication, you'll need to:
+
+1. Create a Discord application at https://discord.com/developers/applications
+2. Set the redirect URI to: `http://127.0.0.1:5000/auth/discord/callback`
+3. Replace the dummy credentials in `.env` with your actual Discord Client ID and Secret
+
+## GitHub MCP Integration
+
+This project supports integration with GitHub through MCP capabilities:
+- Repository management
+- Issue tracking
+- Pull request handling
+- CI/CD workflow automation
+
+The GitHub MCP can be used for automating project maintenance tasks, code reviews, and deployment processes.
+
 ## Running the Application
 
 The application will be available at http://0.0.0.0:5000

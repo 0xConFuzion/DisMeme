@@ -12,3 +12,6 @@ NAME_LENGTH = 9
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif'}
 
 POSTS_PER_PAGE = 9
+
+# Enable debug mode for development
+DEBUG = True

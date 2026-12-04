@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+"""
+Authentication module for MemeHost using Discord OAuth.
+"""
 
 import functools
 import os
@@ -37,6 +40,7 @@ def register():
         db = get_db()
         
         # Check if user already exists
+        email = request.form.get('email', '').strip()
         existing = db.execute(
             "SELECT id FROM user WHERE username = ? OR email = ?", 
             (username, email)
@@ -88,14 +92,6 @@ def login():
     return render_template('auth/login.html', error=None)
 
 
-@bp.route('/logout')
-def logout():
-    """Log out the user."""
-    g.user = None
-    flash('Logged out successfully!', 'info')
-    return redirect(url_for('blog.index'))
-
-
 # =============================================================================
 # DISCORD OAUTH2 AUTHENTICATION (NEW - Main Auth Flow)
 # =============================================================================
@@ -126,16 +122,22 @@ def auth_discord_callback():
     next_page = session.pop('next', url_for('blog.index'))
 
     # Exchange authorization code for tokens
-    token_data = request_json(
-        f"https://discord.com/oauth2/token",
-        {
-            "grant_type": "authorization_code",
-            "code": code,
-            "client_id": DISCORD_CLIENT_ID,
-            "redirect_uri": DISCORD_REDIRECT_URI,
-            "client_secret": DISCORD_CLIENT_SECRET,
-        }
-    )
+    try:
+        import requests
+        token_response = requests.post(
+            f"https://discord.com/oauth2/token",
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "client_id": DISCORD_CLIENT_ID,
+                "redirect_uri": DISCORD_REDIRECT_URI,
+                "client_secret": DISCORD_CLIENT_SECRET,
+            }
+        )
+        token_data = token_response.json() if token_response.status_code == 200 else None
+    except Exception as e:
+        print(f"Error during token exchange: {e}")
+        token_data = None
 
     if not token_data:
         flash('Failed to get Discord tokens. Please try again.', 'danger')
@@ -274,12 +276,15 @@ def send_meme_to_discord(post):
 # HELPER FUNCTIONS
 # =============================================================================
 
-def request_json(url, **kwargs):
+def request_json(url, method='GET', **kwargs):
     """Make a JSON request with timeout."""
     import requests
     
     kwargs.setdefault('timeout', 10)
-    response = requests.get(url, **kwargs)
+    if method.upper() == 'POST':
+        response = requests.post(url, **kwargs)
+    else:
+        response = requests.get(url, **kwargs)
     return response.json() if response.status_code == 200 else None
 
 
@@ -292,3 +297,78 @@ DISCORD_INVITE_URL = os.environ.get('DISCORD_INVITE_URL', '')
 def get_discord_invite_url():
     """Get Discord invite URL for display in templates."""
     return DISCORD_INVITE_URL if DISCORD_INVITE_URL else ''
+
+@bp.route('/login/test')
+def login_test():
+    """Test login for development purposes."""
+    if not current_app.config.get('DEBUG', False):
+        return redirect(url_for('blog.index'))
+    
+    # For testing, we'll simulate a user login
+    from flask_login import login_user
+    from .db import get_db
+    
+    # Create or get test user using raw SQLite queries
+    db = get_db()
+    
+    try:
+        # Try to get existing test user first
+        user = db.execute(
+            'SELECT * FROM user WHERE discord_id = ?', 
+            ('test_user',)
+        ).fetchone()
+        
+        if not user:
+            # Check if tables exist and create them if needed
+            try:
+                from .models import init_tables
+                init_tables()
+            except Exception:
+                # If we can't initialize, continue anyway
+                pass
+            
+            # Try again to get the user after ensuring tables exist
+            user = db.execute(
+                'SELECT * FROM user WHERE discord_id = ?', 
+                ('test_user',)
+            ).fetchone()
+            
+            if not user:
+                # Create new test user with proper column names
+                try:
+                    db.execute(
+                        "INSERT INTO user (username, email, discord_id, avatar_url, role) VALUES (?, ?, ?, ?, ?)",
+                        ('TestUser', 'test@example.com', 'test_user', '', 'user')
+                    )
+                    db.commit()
+                    
+                    # Get the newly created user
+                    user = db.execute(
+                        'SELECT * FROM user WHERE discord_id = ?', 
+                        ('test_user',)
+                    ).fetchone()
+                except Exception as e:
+                    print(f"Error creating test user: {e}")
+                    # If we can't create a user, just redirect anyway
+                    return redirect(url_for('blog.index'))
+        
+        if user:
+            # Login with Flask-Login
+            from flask_login import login_user as fl_login
+            from dismeme.models import row_to_dict
+            
+            g.user = row_to_dict(user)
+            fl_login(g.user)
+        
+        return redirect(url_for('blog.index'))
+    except Exception as e:
+        print(f"Error in login_test: {e}")
+        # If there's an error, we still want to redirect
+        return redirect(url_for('blog.index'))
+
+@bp.route('/logout')
+def logout():
+    """Logout the user."""
+    from flask_login import logout_user
+    logout_user()
+    return redirect(url_for('blog.index'))

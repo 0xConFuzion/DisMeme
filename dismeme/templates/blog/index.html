@@ -1,101 +1,92 @@
 {% extends 'base.html' %}
 
-{% block title %}Posts - DisMeme{% endblock %}
+{% block title %}Posts - MemeHost{% endblock %}
 
 {% block content %}
-<div class="container mt-4">
-  <!-- Page Header -->
-  <div class="page-header">
-    <h1>DisMeme Community</h1>
-    <p>Share, discover, and enjoy the best memes from our community</p>
+<div class="hero bg-gradient-to-r from-blue-500 to-purple-600 text-white py-12 rounded-xl mb-8">
+  <div class="container mx-auto px-4 text-center">
+    <h1 class="text-3xl font-bold mb-4">Meme Community</h1>
+    <p class="text-lg mb-6">Share, discover, and enjoy the best memes from our community</p>
+    {% if not current_user.is_authenticated %}
+      <a href="{{ url_for('auth.login_discord') }}" class="btn btn-primary btn-lg">Join Now with Discord</a>
+    {% endif %}
   </div>
+</div>
 
-  <div class="post-grid">
-    <div class="row justify-content-center">
+<div class="content-container">
+  <h2 class="text-2xl font-bold mb-6">Latest Memes</h2>
+  
+  {% if posts %}
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
       {% for post in posts %}
-      <div class="col-md-4 mb-4 d-flex">
-        <article class="post border rounded p-3 flex-fill">
-          <header>
-            <div>
-              <h2>{{ post['title'] }}</h2>
-              <div class="about text-muted small">
-                by
-                <a href="{{ url_for('blog.show', id=post['id']) }}">
-                  {{ post['username'] }}
-                </a>
-                on {{ post['created'].strftime('%Y-%m-%d') }}
-              </div>
-            </div>
-            {% if current_user and current_user.is_authenticated and current_user.id == post['author_id'] %}
-            <a class="action btn btn-sm btn-outline-primary mt-2"
-              href="{{ url_for('blog.update', id=post['id']) }}">Edit</a>
-            {% endif %}
-          </header>
-
-          <p class="body mt-3">
+        <div class="card bg-base-100 shadow-xl rounded-xl overflow-hidden">
+          <figure>
             {% if post.get('media_filename') %}
-              <img src="{{ url_for('download_file', name=post['media_filename']) }}" class="image img-fluid rounded"/>
-            {% elif 'http' in post['body'] %}
-            {{ post['body'] }}
+              <img src="{{ url_for('download_file', name=post['media_filename']) }}" 
+                   alt="{{ post['title'] }}" 
+                   class="w-full h-64 object-cover">
             {% else %}
-            <p>{{ post['body'] }}</p>
+              <div class="bg-gray-200 border-2 border-dashed rounded-xl w-full h-64 flex items-center justify-center text-gray-500">
+                No Image
+              </div>
             {% endif %}
-          </p>
-
-          <!-- Tag pills -->
-          {% if post.get('tags', '') %}
-          <div class="mt-2">
-            {{ render_reaction_bar(post) }}
-          </div>
-          {% endif %}
-
-          <!-- Vote and report buttons -->
-          <div class="d-flex justify-content-between align-items-center mt-2">
-            <!-- Dislike -->
-            <form action="{{ url_for('blog.dislike_post', id=post['id']) }}" method="post" class="m-0">
-              <button type="submit" class="reaction-btn btn btn-outline-danger">👎</button>
-            </form>
-            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('blog.report', id=post['id']) }}">!!</a>
-
-            <!-- Net Score -->
-            {% set net_score = post.get('likes', 0) - post.get('dislikes', 0) %}
-            <div class="text-center fw-bold">
-              {% if net_score > 0 %}
-                <span class="text-success">+{{ net_score }}</span>
-              {% elif net_score < 0 %}
-                <span class="text-danger">{{ net_score }}</span>
-              {% else %}
-                <span class="text-muted">0</span>
-              {% endif %}
+          </figure>
+          
+          <div class="card-body p-4">
+            <h3 class="card-title text-lg font-bold">{{ post['title'] }}</h3>
+            
+            <div class="flex justify-between items-center mt-2 mb-3">
+              <p class="text-sm text-gray-500">by {{ post['username'] }}</p>
+              <span class="text-sm text-gray-500">{{ post['created'].strftime('%Y-%m-%d') }}</span>
             </div>
-
-            <!-- Like -->
-            <form action="{{ url_for('blog.like_post', id=post['id']) }}" method="post" class="m-0">
-              <button type="submit" class="reaction-btn btn btn-outline-success">👍</button>
-            </form>
+            
+            {% if current_user and current_user.is_authenticated and current_user.id == post['author_id'] %}
+              <a href="{{ url_for('blog.update', id=post['id']) }}" class="btn btn-sm btn-outline w-full">Edit</a>
+            {% endif %}
+            
+            <!-- Reaction buttons with HTMX -->
+            <div class="flex justify-between items-center mt-4">
+              <form hx-post="{{ url_for('blog.dislike_post', id=post['id']) }}" 
+                    hx-target="#score-{{ post['id'] }}" 
+                    hx-swap="innerHTML"
+                    class="inline">
+                <button type="submit" class="btn btn-sm btn-outline btn-error">👎</button>
+              </form>
+              
+              <span id="score-{{ post['id'] }}" class="badge badge-primary">
+                {% set net_score = post.get('likes', 0) - post.get('dislikes', 0) %}
+                {{ net_score }}
+              </span>
+              
+              <form hx-post="{{ url_for('blog.like_post', id=post['id']) }}" 
+                    hx-target="#score-{{ post['id'] }}" 
+                    hx-swap="innerHTML"
+                    class="inline">
+                <button type="submit" class="btn btn-sm btn-outline btn-success">👍</button>
+              </form>
+            </div>
           </div>
-        </article>
-      </div>
+        </div>
       {% endfor %}
     </div>
-
+    
     <!-- Pagination -->
-    <div class="pagination d-flex justify-content-between align-items-center mt-4">
+    <div class="flex justify-center mt-8 space-x-2">
       {% if page > 1 %}
-      <a href="{{ url_for('blog.index', page=page-1) }}" class="btn btn-outline-secondary">Previous</a>
-      {% else %}
-      <span></span>
+        <a href="{{ url_for('blog.index', page=page-1) }}" class="btn btn-outline">Previous</a>
       {% endif %}
-
-      <span class="text-muted">Page {{ page }} of {{ (total_posts + posts_per_page - 1) // posts_per_page }}</span>
-
+      
+      <span class="btn btn-disabled">{{ page }} of {{ (total_posts + posts_per_page - 1) // posts_per_page }}</span>
+      
       {% if page < (total_posts + posts_per_page - 1) // posts_per_page %}
-      <a href="{{ url_for('blog.index', page=page+1) }}" class="btn btn-outline-secondary">Next</a>
-      {% else %}
-      <span></span>
+        <a href="{{ url_for('blog.index', page=page+1) }}" class="btn btn-outline">Next</a>
       {% endif %}
     </div>
-  </div>
+  {% else %}
+    <div class="text-center py-12">
+      <p class="text-gray-500 text-lg">No memes yet. Be the first to upload!</p>
+    </div>
+  {% endif %}
 </div>
 
 {% endblock %}
