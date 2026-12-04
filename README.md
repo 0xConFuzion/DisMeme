@@ -57,3 +57,7 @@ The DisMeme platform aims to provide an engaging space where users can create, s
 ## License
 
 This project is licensed under the MIT License - see the LICENSE file for details.
+
+## Disclaimer
+
+This project was built with Qwen3-Coder, an AI coding assistant. The codebase reflects the collaborative development approach enabled by AI-powered tools and methodologies.
