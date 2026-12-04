@@ -1,110 +1,59 @@
 # DisMeme Flask Application
 
-## Overview
-DisMeme is a Flask-based web application for managing meme content with Discord authentication, user profiles, and admin functionality.
+## Project Overview
+
+DisMeme is a Flask-based web application designed for managing and sharing meme content. The platform features Discord authentication, user profiles, content management capabilities, and administrative tools to maintain a vibrant community of meme creators and enthusiasts.
+
+## Key Features
+
+- **Discord Authentication**: Secure login using Discord OAuth2 for seamless user access
+- **User Profiles**: Personalized user spaces with profile management capabilities
+- **Content Management**: Create, view, update, and delete meme posts with rich media support
+- **Admin Panel**: Comprehensive administrative tools for content moderation and user management
+- **Media Handling**: Support for various image formats with validation and storage management
+- **Database Integration**: SQLite database with SQLAlchemy ORM for data persistence
+
+## Technology Stack
+
+- **Backend**: Python Flask framework with Jinja2 templating
+- **Frontend**: HTMX, Tailwind CSS, DaisyUI components
+- **Database**: SQLite with SQLAlchemy ORM
+- **Authentication**: Discord OAuth2 integration
+- **Deployment**: Docker/Gunicorn compatible
 
 ## Project Structure
+
+The application follows a standard Flask project structure:
+
 ```
-/vm/bionic/
-├── dismeme/              # Main application package
-│   ├── __init__.py       # App creation and configuration
-│   ├── auth.py           # Authentication routes
-│   ├── blog.py           # Blog/post routes
-│   ├── admin.py          # Admin functionality
-│   ├── profile.py        # User profile routes
-│   ├── db.py             # Database initialization
-│   ├── models.py         # Database models
-│   ├── config.py         # Configuration settings
-│   └── schema.sql        # Database schema
-├── instance/             # Instance folder for config and database
-├── .env                  # Environment variables
-├── run.py                # Application entrypoint
-└── AGENTS.md             # Project setup instructions
-```
+dismeme/              # Main application package
+├── __init__.py       # App creation and configuration
+├── auth.py           # Authentication routes
+├── blog.py           # Blog/post routes
+├── admin.py          # Admin functionality
+├── profile.py        # User profile routes
+├── db.py             # Database initialization
+├── models.py         # Database models
+├── config.py         # Configuration settings
+└── schema.sql        # Database schema
 
-## Setup Instructions
-
-### Prerequisites
-- Python 3.8 or higher
-- pip package manager
-
-### Installation Steps
-1. Create required directories:
-   ```bash
-   mkdir -p /vm/bionic/dismeme/static/uploads
-   mkdir -p /vm/bionic/instance
-   ```
-
-2. Install dependencies:
-   ```bash
-   pip install Flask Flask-SQLAlchemy Flask-Migrate python-dotenv requests
-   ```
-
-3. Configure environment variables in `.env`:
-   ```
-   SECRET_KEY=dev-secret-key-change-me
-   DATABASE_URL=sqlite:///dismeme.db
-   DISCORD_CLIENT_ID=dummy_client_id
-   DISCORD_CLIENT_SECRET=dummy_client_secret
-   DISCORD_REDIRECT_URI=http://127.0.0.1:5000/auth/discord/callback
-   UPLOAD_FOLDER=/vm/bionic/dismeme/static/uploads
-   MAX_CONTENT_LENGTH=15728640
-   ALLOWED_EXTENSIONS=png,jpg,jpeg,gif,webp
-   STORAGE_BACKEND=local
-   ```
-
-4. Initialize database:
-   ```bash
-   # Run schema.sql manually or use Flask-Migrate
-   ```
-
-5. Start the application:
-   ```bash
-   python run_flask.py
-   ```
-
-## Discord OAuth Setup
-
-To enable Discord authentication, you'll need to:
-
-1. Create a Discord application at https://discord.com/developers/applications
-2. Set the redirect URI to: `http://127.0.0.1:5000/auth/discord/callback`
-3. Replace the dummy credentials in `.env` with your actual Discord Client ID and Secret
-
-## GitHub MCP Integration
-
-This project supports integration with GitHub through MCP capabilities:
-- Repository management
-- Issue tracking
-- Pull request handling
-- CI/CD workflow automation
-
-The GitHub MCP can be used for automating project maintenance tasks, code reviews, and deployment processes.
-
-## Running the Application
-
-The application will be available at http://0.0.0.0:5000
-
-## Troubleshooting
-
-### Common Issues
-- **Import Errors**: Make sure Python path includes `/vm/bionic`
-- **Missing Directories**: Ensure `uploads` and `instance` directories exist
-- **Missing Dependencies**: Install required packages with pip
-
-### Testing
-You can test if the server is running by accessing:
-```bash
-curl -i http://127.0.0.1:5000
+instance/             # Instance folder for config and database
+.env                  # Environment variables
+run.py                # Application entrypoint
 ```
 
-## Development Notes
+## Target Audience
 
-This project uses a standard Flask structure with:
-- Blueprints for modular routing
-- SQLite database (with support for other backends)
-- Environment-based configuration
-- Discord OAuth integration
-- File upload functionality
+DisMeme is designed for:
+- Meme content creators looking to share their work
+- Community managers seeking tools to moderate content
+- Developers interested in Flask-based web applications with authentication
+- Anyone wanting to build a community-driven meme sharing platform
 
-The `AGENTS.md` file contains detailed project setup information.
+## Purpose and Vision
+
+The DisMeme platform aims to provide an engaging space where users can create, share, and discover memes while maintaining community standards through its administrative features. The application demonstrates modern web development practices including secure authentication, responsive design, and scalable architecture.
+
+## License
+
+This project is licensed under the MIT License - see the LICENSE file for details.
